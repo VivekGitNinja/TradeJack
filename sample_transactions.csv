@@ -1,0 +1,21 @@
+type,amount,category,date,description,transactionkind
+income,5200,Salary,2024-01-01,January Salary,recurring
+expense,1450.00,Housing,2024-01-02,Rent,recurring
+expense,350.50,Groceries,2024-01-05,Whole Foods trip,one_time
+expense,80.00,Utilities,2024-01-10,Electric bill,recurring
+expense,120.00,Entertainment,2024-01-15,Movie and dinner,one_time
+income,5200,Salary,2024-02-01,February Salary,recurring
+expense,1450.00,Housing,2024-02-02,Rent,recurring
+expense,410.20,Groceries,2024-02-08,Trader Joes,one_time
+expense,85.00,Utilities,2024-02-12,Electric bill,recurring
+expense,200.00,Travel,2024-02-20,Weekend getaway,one_time
+income,5200,Salary,2024-03-01,March Salary,recurring
+expense,1450.00,Housing,2024-03-02,Rent,recurring
+expense,320.00,Groceries,2024-03-06,Costco run,one_time
+expense,90.00,Utilities,2024-03-10,Electric bill,recurring
+expense,65.00,Entertainment,2024-03-18,Concert tickets,one_time
+income,5200,Salary,2024-04-01,April Salary,recurring
+expense,1450.00,Housing,2024-04-02,Rent,recurring
+expense,380.00,Groceries,2024-04-05,Groceries,one_time
+expense,82.00,Utilities,2024-04-11,Electric bill,recurring
+expense,45.00,Subscriptions,2024-04-15,Netflix and Spotify,recurring

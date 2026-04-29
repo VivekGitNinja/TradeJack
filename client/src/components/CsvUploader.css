@@ -1,0 +1,20 @@
+.csv-uploader {
+  background: var(--surface-1);
+  border: 1px dashed var(--text-muted);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  margin-top: 1rem;
+  margin-bottom: 2rem;
+  text-align: center;
+}
+
+.csv-uploader h4 {
+  margin-top: 0;
+  margin-bottom: 0.5rem;
+}
+
+.csv-help {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin-bottom: 1rem;
+}
