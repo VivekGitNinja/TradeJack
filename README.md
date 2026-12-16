@@ -2,6 +2,8 @@
 
 A full-stack personal finance platform: MERN core plus a **Python FastAPI microservice** for **expense / savings forecasts**, **goal on-time probabilities**, **risk flags**, and **ML-assisted recommendations**. Node calls the AI over HTTP, persists snapshots in MongoDB, and the React dashboard visualizes predictions.
 
+**▶ Live demo:** https://vivekgitninja.github.io/TradeJack/ — runs the analytics, forecast and insight engines in your browser on 464 sample transactions (Holt trend engine; the Python service runs ARIMA). Data stays in localStorage.
+
 ### 🌟 New in V2
 - **ARIMA Forecasting:** Upgraded from linear regression to `statsmodels` ARIMA for highly accurate time-series financial forecasting.
 - **Dark Glassmorphism UI:** A stunning, premium dark mode featuring frosted glass cards and radial gradients.
