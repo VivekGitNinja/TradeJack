@@ -53,12 +53,15 @@ let state = null;
 function loadState() {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (raw) { state = JSON.parse(raw); if (state && Array.isArray(state.txs)) return; }
+    if (raw) { state = JSON.parse(raw); if (state && Array.isArray(state.txs)) { if (!state.budgets) state.budgets = seedBudgets(); return; } }
   } catch (e) { /* fresh */ }
-  state = { txs: SEED_TX.map(t => ({ ...t })), goals: seedGoals(), readInsights: {}, currency: 'USD', seq: 10000 };
+  state = { txs: SEED_TX.map(t => ({ ...t })), goals: seedGoals(), budgets: seedBudgets(), readInsights: {}, currency: 'USD', seq: 10000 };
   saveState();
 }
 function saveState() { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
+function seedBudgets() {
+  return { Housing: 1600, Groceries: 450, Entertainment: 250, Shopping: 300, Utilities: 220, Subscriptions: 60 };
+}
 
 /* ---------------- analytics (port) ---------------- */
 const monthKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -231,6 +234,130 @@ function evaluateInsights(a) {
   return insights;
 }
 
+/* ---------------- planner engines ---------------- */
+function currentMonthSpend() {
+  const cur = monthKey(new Date());
+  const map = {};
+  for (const t of state.txs) {
+    if (t.type !== 'expense' || !t.date.startsWith(cur)) continue;
+    map[t.category] = (map[t.category] || 0) + t.amount;
+  }
+  return map;
+}
+function healthScore(a, pred) {
+  const ratio = a.savingsRatio.last90Days;
+  const savings = ratio == null ? 40 : Math.max(0, Math.min(100, ratio / 0.3 * 100));
+  const complete = completeMonths(a.monthlyTrend);
+  const avgExp = complete.length ? complete.reduce((s, m) => s + m.expense, 0) / complete.length : 0;
+  const slope = pred.empty ? 0 : (holtForecast(complete.map(m => m.expense)).slope || 0);
+  const trend = slope <= 0 ? 100 : Math.max(0, 100 - (avgExp ? slope / avgExp * 300 : 0));
+  const volatility = (1 - Math.min(1, a.incomeVolatilityLast6Months / 0.6)) * 100;
+  const goals = pred.goal_forecasts && pred.goal_forecasts.length ? pred.goal_forecasts.reduce((s, g) => s + g.probability_on_time, 0) / pred.goal_forecasts.length * 100 : 50;
+  const spend = currentMonthSpend();
+  const cats = Object.keys(state.budgets || {});
+  const withinBudget = cats.length ? cats.filter(c => (spend[c] || 0) <= state.budgets[c]).length / cats.length * 100 : 70;
+  const score = Math.round(savings * 0.35 + trend * 0.2 + volatility * 0.15 + goals * 0.2 + withinBudget * 0.1);
+  const label = score >= 80 ? 'Excellent' : score >= 65 ? 'Good' : score >= 50 ? 'Fair' : 'Needs work';
+  return { score, label, parts: { savings: Math.round(savings), trend: Math.round(trend), volatility: Math.round(volatility), goals: Math.round(goals), budget: Math.round(withinBudget) } };
+}
+function anomalies() {
+  const byCat = {};
+  for (const t of state.txs) { if (t.type === 'expense') (byCat[t.category] = byCat[t.category] || []).push(t); }
+  const out = [];
+  for (const [cat, list] of Object.entries(byCat)) {
+    if (list.length < 8) continue;
+    const mean = list.reduce((s, t) => s + t.amount, 0) / list.length;
+    const sd = Math.sqrt(list.reduce((s, t) => s + (t.amount - mean) ** 2, 0) / list.length);
+    if (!sd) continue;
+    for (const t of list) {
+      const z = (t.amount - mean) / sd;
+      if (z > 2.2 && t.amount > 150) out.push({ tx: t, z: Math.round(z * 10) / 10, mean: r2(mean) });
+    }
+  }
+  return out.sort((a, b) => b.tx.amount - a.tx.amount).slice(0, 3);
+}
+function recurringGroups() {
+  const groups = {};
+  const MONTHS = /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b/gi;
+  const normDesc = d => d.replace(MONTHS, '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const t of state.txs) {
+    if ((t.kind || 'one_time') !== 'recurring') continue;
+    const key = t.type + '|' + t.category + '|' + normDesc(t.description);
+    (groups[key] = groups[key] || []).push(t);
+  }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return Object.values(groups).map(list => {
+    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    const gaps = [];
+    for (let i = 1; i < sorted.length; i++) gaps.push((new Date(sorted[i].date) - new Date(sorted[i - 1].date)) / MS_DAY);
+    gaps.sort((a, b) => a - b);
+    const cadence = gaps.length ? Math.max(1, Math.round(gaps[Math.floor(gaps.length / 2)])) : 30;
+    const avg = r2(sorted.reduce((s, t) => s + t.amount, 0) / sorted.length);
+    let next = new Date(sorted[sorted.length - 1].date + 'T00:00:00');
+    while (next < today) next.setDate(next.getDate() + cadence);
+    const cleanName = sorted[0].description.replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/gi, '').replace(/\s+/g, ' ').trim();
+    return { name: cleanName ? cleanName[0].toUpperCase() + cleanName.slice(1) : sorted[0].category, category: sorted[0].category, type: sorted[0].type, count: sorted.length, avg, cadence, nextDue: next.toISOString().slice(0, 10), monthlyEq: r2(avg * 30 / cadence) };
+  }).sort((a, b) => b.monthlyEq - a.monthlyEq);
+}
+function upcoming30(groups) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const horizon = new Date(today); horizon.setDate(horizon.getDate() + 30);
+  const items = [];
+  for (const g of groups) {
+    let d = new Date(g.nextDue + 'T00:00:00');
+    while (d <= horizon) {
+      items.push({ date: d.toISOString().slice(0, 10), name: g.name, category: g.category, amount: g.avg, type: g.type });
+      d = new Date(d); d.setDate(d.getDate() + g.cadence);
+    }
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  const totals = items.reduce((a, i) => { a[i.type] += i.amount; return a; }, { income: 0, expense: 0 });
+  return { items, totals: { income: r2(totals.income), expense: r2(totals.expense) } };
+}
+function netWorthSeries(a) {
+  let run = 0;
+  return a.monthlyTrend.map(m => { run = r2(run + m.net); return { month: m.month, value: run }; });
+}
+function annualSummary(a) {
+  const year = String(new Date().getFullYear());
+  const months = a.monthlyTrend.filter(m => m.month.startsWith(year));
+  const complete = completeMonths(months);
+  const totals = months.reduce((t, m) => ({ income: t.income + m.income, expense: t.expense + m.expense, net: t.net + m.net }), { income: 0, expense: 0, net: 0 });
+  const best = complete.length ? [...complete].sort((x, y) => y.net - x.net)[0] : null;
+  const worst = complete.length ? [...complete].sort((x, y) => x.net - y.net)[0] : null;
+  const catMap = {};
+  for (const t of state.txs) { if (t.type === 'expense' && t.date.startsWith(year)) catMap[t.category] = (catMap[t.category] || 0) + t.amount; }
+  const topCat = Object.entries(catMap).sort((x, y) => y[1] - x[1])[0];
+  return { year, totals: { income: r2(totals.income), expense: r2(totals.expense), net: r2(totals.net) }, best, worst, topCat: topCat ? { category: topCat[0], amount: r2(topCat[1]) } : null };
+}
+function whatIf(cuts, extraIncome) {
+  const a = getAnalytics();
+  const complete = completeMonths(a.monthlyTrend);
+  const monthCat = {};
+  for (const t of state.txs) {
+    if (t.type !== 'expense') continue;
+    const k = t.date.slice(0, 7);
+    (monthCat[k] = monthCat[k] || {})[t.category] = ((monthCat[k] || {})[t.category] || 0) + t.amount;
+  }
+  const adjExp = complete.map(m => {
+    let cut = 0;
+    for (const [cat, pct] of Object.entries(cuts)) cut += ((monthCat[m.month] || {})[cat] || 0) * pct / 100;
+    return Math.max(0, m.expense - cut);
+  });
+  const adjNet = complete.map((m, i) => m.income + extraIncome - adjExp[i]);
+  const expF = holtForecast(adjExp), netF = holtForecast(adjNet);
+  const predSave = Math.max(0, netF.value != null ? netF.value : 0);
+  const now = Date.now();
+  const goals = state.goals.map(g => {
+    const remaining = Math.max(0, g.targetAmount - g.currentAmount);
+    const monthsLeft = Math.max(1, (new Date(g.deadline + 'T00:00:00').getTime() - now) / MS_DAY / 30);
+    const required = remaining > 0 ? remaining / monthsLeft : 0;
+    const prob = remaining <= 0 ? 1 : predSave <= 0 ? 0.05 : sigmoid((predSave - required) / (required + 1e-6));
+    return { title: g.title, prob: Math.round(prob * 100) };
+  });
+  return { nextExp: expF.value != null ? r2(Math.max(0, expF.value)) : null, nextNet: netF.value != null ? r2(netF.value) : null, goals };
+}
+
 /* ---------------- charts (SVG) ---------------- */
 const CAT_COLORS = ['#0B3D2E', '#12B76A', '#C9A227', '#7FB069', '#D64545', '#A8861B', '#6B7A70', '#0E5A42'];
 function monthlyChart(a, pred) {
@@ -284,6 +411,27 @@ function sparkline(values, w = 240, h = 44) {
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;margin-top:8px"><polyline points="${pts}" fill="none" stroke="#12B76A" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
 }
 
+function netWorthChart(series) {
+  if (series.length < 2) return '<p style="color:var(--ink45)">Not enough history.</p>';
+  const W = 760, H = 220, padL = 8, padB = 30, padT = 14;
+  const plotW = W - padL * 2, plotH = H - padB - padT;
+  const vals = series.map(s => s.value);
+  const maxV = Math.max(...vals) * 1.08, minV = Math.min(0, Math.min(...vals));
+  const x = i => padL + plotW * (i / (series.length - 1));
+  const y = v => padT + plotH - ((v - minV) / (maxV - minV || 1)) * plotH;
+  const line = series.map((s, i) => `${x(i)},${y(s.value)}`).join(' ');
+  const area = `${padL},${y(Math.max(minV, 0))} ${line} ${x(series.length - 1)},${y(Math.max(minV, 0))}`;
+  const labels = series.map((s, i) => i % 6 === 0 || i === series.length - 1 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="#6B7A70" font-family="IBM Plex Mono">${s.month.slice(2)}</text>` : '').join('');
+  const last = series[series.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Net worth timeline"><polygon points="${area}" fill="rgba(201,162,39,.16)"/><polyline points="${line}" fill="none" stroke="#A8861B" stroke-width="2.6" stroke-linejoin="round"/><circle cx="${x(series.length - 1)}" cy="${y(last.value)}" r="4.5" fill="#0B3D2E"><title>${last.month}: ${money(last.value)}</title></circle>${labels}</svg>`;
+}
+function healthGauge(score) {
+  const W = 190, H = 108;
+  const frac = Math.max(0, Math.min(1, score / 100));
+  const color = score >= 65 ? '#12B76A' : score >= 50 ? '#D98E04' : '#D64545';
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:190px;height:auto" role="img" aria-label="Financial health score ${score} of 100"><path d="M14 96 A82 82 0 0 1 176 96" fill="none" stroke="#EEE8DB" stroke-width="14" stroke-linecap="round"/><path d="M14 96 A82 82 0 0 1 176 96" fill="none" stroke="${color}" stroke-width="14" stroke-linecap="round" stroke-dasharray="258" stroke-dashoffset="${258 - 258 * frac}"/><text x="95" y="82" text-anchor="middle" font-family="Inter" font-weight="800" font-size="34" fill="#0B3D2E">${score}</text><text x="95" y="102" text-anchor="middle" font-family="IBM Plex Mono" font-size="9" fill="#6B7A70">/ 100</text></svg>`;
+}
+
 /* ---------------- views ---------------- */
 function sevBadge(p) { return `<span class="sev ${p}">${p}</span>`; }
 function renderDashboard() {
@@ -296,6 +444,22 @@ function renderDashboard() {
       <div class="panel kpi"><h3>Savings rate · 90 days</h3><div class="n">${ratio90 != null ? Math.round(ratio90 * 100) + '%' : '—'}</div><div class="d">${money(a.totals.last90Days.net)} net on ${money(a.totals.last90Days.income)} income (last 90 days)</div></div>
       <div class="panel kpi"><h3>Forecast · next month</h3><div class="n">${pred.empty ? '—' : money(pred.expense_forecast.next_month)}</div><div class="d">${pred.empty ? 'Add transactions to unlock forecasts' : `expenses · net ${money(pred.savings_forecast.next_month_net)} (${pred.expense_forecast.method.replace('_', ' ')})`}</div></div>
       <div class="panel kpi"><h3>Goal health</h3><div class="n">${goalAvg != null ? goalAvg + '%' : '—'}</div><div class="d">average on-time probability across ${state.goals.length} goals · avg monthly net ${money(a.avgMonthlyNet)}</div></div>
+    </div>
+    <div class="grid-2b">
+      <div class="panel"><h3>Financial health score</h3>
+        <div class="health-wrap" style="margin-top:14px">${healthGauge(healthScore(a, pred).score)}
+          <div class="health-parts">
+            <span>Savings rate <b>${healthScore(a, pred).parts.savings}/100</b></span>
+            <span>Expense trend <b>${healthScore(a, pred).parts.trend}/100</b></span>
+            <span>Income stability <b>${healthScore(a, pred).parts.volatility}/100</b></span>
+            <span>Goal outlook <b>${healthScore(a, pred).parts.goals}/100</b></span>
+            <span>Budget adherence <b>${healthScore(a, pred).parts.budget}/100</b></span>
+            <span>Overall <b>${healthScore(a, pred).label}</b></span>
+          </div>
+        </div>
+      </div>
+      <div class="panel"><h3>Net worth timeline · cumulative savings</h3><div class="chart-box">${netWorthChart(netWorthSeries(a))}</div>
+        <div class="chart-legend"><span>Running total of monthly net across ${a.monthlyTrend.length} months</span></div></div>
     </div>
     <div class="grid-2">
       <div class="panel"><h3>Monthly income vs expense</h3><div class="chart-box">${monthlyChart(a, pred)}</div>
@@ -318,6 +482,7 @@ function renderDashboard() {
       </div>
       <div class="panel"><h3>Risk flags</h3>
         ${pred.empty || !pred.risks.length ? '<p style="color:var(--ink70);margin-top:14px;font-size:14.5px">No active risk flags. Cash-flow trend, income volatility and expense slope all look controlled.</p>' : pred.risks.map(r => `<div class="risk ${r.severity}"><div><b>${esc(r.title)}</b><p>${esc(r.message)}</p></div>${sevBadge(r.severity)}</div>`).join('')}
+        ${anomalies().length ? `<h3 style="margin-top:22px">Unusual expenses detected</h3>${anomalies().map(an => `<div class="risk medium"><div><b>${esc(an.tx.description)}</b><p>${money(an.tx.amount, 2)} in ${esc(an.tx.category)} on ${an.tx.date} — ${an.z}σ above your ${esc(an.tx.category)} average of ${money(an.mean)}.</p></div>${sevBadge('medium')}</div>`).join('')}` : ''}
         <h3 style="margin-top:26px">Weekly expense trend · 12 weeks</h3>
         <div class="chart-box">${weeklyChart(a)}</div>
       </div>
@@ -501,6 +666,92 @@ function splitCsvLine(line) {
   }
   out.push(cur); return out;
 }
+function renderPlanner() {
+  const a = getAnalytics(); const pred = buildPredictions(a);
+  const spend = currentMonthSpend();
+  const curLabel = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const budgetCats = [...new Set([...Object.keys(state.budgets || {}), ...Object.keys(spend)])];
+  const budgetRows = budgetCats.map(c => {
+    const budget = state.budgets[c] || 0;
+    const used = spend[c] || 0;
+    const pct = budget > 0 ? used / budget * 100 : 0;
+    const status = budget <= 0 ? ['warn', 'No budget'] : pct > 100 ? ['over', 'Over budget'] : pct >= 80 ? ['warn', 'Near limit'] : ['ok', 'On track'];
+    const barColor = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A';
+    return `<div class="budget-row"><div class="budget-top"><b>${esc(c)}</b><span style="display:flex;gap:10px;align-items:center"><span class="pill ${status[0]}">${status[1]}</span><span class="budget-edit"><input class="input" type="number" min="0" step="any" value="${budget || ''}" placeholder="Budget $" data-budget="${esc(c)}" aria-label="Monthly budget for ${esc(c)}"></span></span></div>
+      <div class="budget-bar"><i style="width:${Math.min(100, pct)}%;background:${barColor}"></i></div>
+      <div class="budget-meta"><span><b class="num">${money(used)}</b> spent of <b class="num">${budget ? money(budget) : '—'}</b></span><span>${budget ? Math.round(pct) + '% used · ' + money(Math.max(0, budget - used)) + ' left' : 'set a budget to track'}</span></div></div>`;
+  }).join('');
+  const groups = recurringGroups();
+  const up = upcoming30(groups);
+  const recTotal = groups.filter(g => g.type === 'expense').reduce((s, g) => s + g.monthlyEq, 0);
+  const topCats = a.categoryExpensesLast90Days.slice(0, 3).map(c => c.category);
+  const baseProbs = {}; (pred.goal_forecasts || []).forEach(g => baseProbs[g.title] = Math.round(g.probability_on_time * 100));
+  const ann = annualSummary(a);
+  $('tab-planner').innerHTML = `
+    <div class="grid-2b" style="margin-top:0">
+      <div class="panel"><h3>Monthly budgets · ${curLabel} so far</h3>
+        <div style="margin-top:8px">${budgetRows}</div>
+        <p style="font-size:12.5px;color:var(--ink45);margin-top:12px">Edit any budget amount — changes save instantly and feed the health score.</p>
+      </div>
+      <div class="panel"><h3>Recurring & subscriptions</h3>
+        <p style="font-size:14px;color:var(--ink70);margin-top:12px">Recurring expenses total <b class="num">${money(recTotal)}/month</b> across ${groups.filter(g => g.type === 'expense').length} commitments.</p>
+        <div style="margin-top:6px">${groups.map(g => `<div class="rec-row"><div><b>${esc(g.name)}</b><div class="sub2">${esc(g.category)} · every ~${g.cadence} days · next ${g.nextDue} · ${g.count}× seen</div></div><div style="text-align:right"><div class="num ${g.type === 'income' ? 'pos' : ''}" style="font-weight:700">${g.type === 'income' ? '+' : '−'}${money(g.avg)}</div><div class="sub2">${money(g.monthlyEq)}/mo</div></div></div>`).join('') || '<p style="color:var(--ink45)">No recurring transactions yet. Mark transactions as Recurring to track them here.</p>'}</div>
+      </div>
+    </div>
+    <div class="grid-2b">
+      <div class="panel"><h3>Next 30 days · projected cash flow</h3>
+        <div class="fc-row" style="margin-top:14px">
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--emD)">+${money(up.totals.income)}</div><div class="fc-lbl" style="color:var(--ink45)">Expected in</div></div>
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--red)">−${money(up.totals.expense)}</div><div class="fc-lbl" style="color:var(--ink45)">Expected out</div></div>
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--green)">${money(up.totals.income - up.totals.expense)}</div><div class="fc-lbl" style="color:var(--ink45)">Projected net</div></div>
+        </div>
+        <div style="margin-top:10px">${up.items.slice(0, 8).map(i => `<div class="up-row"><span><b>${esc(i.name)}</b> <span style="color:var(--ink45)">· ${i.date}</span></span><span class="num ${i.type === 'income' ? 'pos' : 'neg'}" style="font-weight:700">${i.type === 'income' ? '+' : '−'}${money(i.amount)}</span></div>`).join('') || '<p style="color:var(--ink45)">Nothing due in the next 30 days.</p>'}</div>
+      </div>
+      <div class="panel"><h3>${ann.year} in review</h3>
+        <div class="fc-row" style="margin-top:14px">
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--green)">${money(ann.totals.net)}</div><div class="fc-lbl" style="color:var(--ink45)">Saved this year</div></div>
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--green)">${money(ann.totals.income)}</div><div class="fc-lbl" style="color:var(--ink45)">Income</div></div>
+          <div><div class="num" style="font-size:26px;font-weight:800;color:var(--green)">${money(ann.totals.expense)}</div><div class="fc-lbl" style="color:var(--ink45)">Expenses</div></div>
+        </div>
+        <div style="margin-top:16px;font-size:14px;color:var(--ink70);line-height:1.9">
+          ${ann.best ? `Best month: <b>${ann.best.month}</b> (net ${money(ann.best.net)})<br>` : ''}
+          ${ann.worst ? `Weakest month: <b>${ann.worst.month}</b> (net ${money(ann.worst.net)})<br>` : ''}
+          ${ann.topCat ? `Biggest category: <b>${esc(ann.topCat.category)}</b> (${money(ann.topCat.amount)})` : ''}
+        </div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:16px"><h3>What-if simulator</h3>
+      <p style="font-size:14.5px;color:var(--ink70);margin-top:10px;max-width:680px">Drag the sliders to test decisions before living them. The forecast and goal probabilities recompute instantly on your adjusted history.</p>
+      <div class="grid-2b" style="margin-top:6px">
+        <div>
+          ${topCats.map(c => `<div class="slider-row"><label>Cut ${esc(c)} spending <output id="wi-out-${esc(c)}">0%</output></label><input type="range" min="0" max="50" step="5" value="0" data-wi-cut="${esc(c)}"></div>`).join('')}
+          <div class="slider-row"><label>Extra monthly income <output id="wi-out-income">$0</output></label><input type="range" min="0" max="2000" step="50" value="0" id="wiIncome"></div>
+        </div>
+        <div id="wiResult"></div>
+      </div>
+    </div>`;
+  document.querySelectorAll('[data-budget]').forEach(inp => inp.addEventListener('change', () => {
+    const v = parseFloat(inp.value);
+    if (v > 0) state.budgets[inp.dataset.budget] = v; else delete state.budgets[inp.dataset.budget];
+    saveState(); renderPlanner(); renderDashboard();
+  }));
+  const runWi = () => {
+    const cuts = {};
+    document.querySelectorAll('[data-wi-cut]').forEach(sl => { cuts[sl.dataset.wiCut] = parseFloat(sl.value); $('wi-out-' + sl.dataset.wiCut).textContent = sl.value + '%'; });
+    const extra = parseFloat($('wiIncome').value);
+    $('wi-out-income').textContent = money(extra);
+    const r = whatIf(cuts, extra);
+    $('wiResult').innerHTML = `<div class="fc-row" style="margin-top:2px">
+        <div><div class="num" style="font-size:28px;font-weight:800;color:var(--green)">${r.nextExp != null ? money(r.nextExp) : '—'}</div><div class="fc-lbl" style="color:var(--ink45)">Forecast expenses</div></div>
+        <div><div class="num" style="font-size:28px;font-weight:800;color:${r.nextNet >= 0 ? 'var(--emD)' : 'var(--red)'}">${r.nextNet != null ? money(r.nextNet) : '—'}</div><div class="fc-lbl" style="color:var(--ink45)">Forecast net</div></div>
+      </div>
+      <div style="margin-top:14px">${r.goals.map(g => { const base = baseProbs[g.title]; const d = base != null ? g.prob - base : 0; return `<div class="up-row"><span><b>${esc(g.title)}</b></span><span><b class="num">${g.prob}%</b> on-time ${d ? `<span class="${d > 0 ? 'pos' : 'neg'}">(${d > 0 ? '+' : ''}${d})</span>` : ''}</span></div>`; }).join('')}</div>
+      <p style="font-size:12.5px;color:var(--ink45);margin-top:10px">Deltas vs your current trajectory. Simulation only — nothing is saved.</p>`;
+  };
+  document.querySelectorAll('[data-wi-cut]').forEach(sl => sl.addEventListener('input', runWi));
+  $('wiIncome').addEventListener('input', runWi);
+  runWi();
+}
 function renderInsights() {
   const a = getAnalytics(); const insights = evaluateInsights(a);
   const unread = insights.filter(i => !state.readInsights[i.code]).length;
@@ -515,11 +766,11 @@ function renderInsights() {
 }
 
 /* ---------------- shell ---------------- */
-function renderAll() { renderDashboard(); renderGoals(); renderTransactions(); renderInsights(); renderLandingStats(); }
+function renderAll() { renderDashboard(); renderGoals(); renderTransactions(); renderPlanner(); renderInsights(); renderLandingStats(); }
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  ['dashboard', 'goals', 'transactions', 'insights'].forEach(n => $('tab-' + n).style.display = n === name ? '' : 'none');
-  $('appTitle').textContent = { dashboard: 'Dashboard', goals: 'Goals', transactions: 'Transactions', insights: 'Insights' }[name];
+  ['dashboard', 'goals', 'transactions', 'planner', 'insights'].forEach(n => $('tab-' + n).style.display = n === name ? '' : 'none');
+  $('appTitle').textContent = { dashboard: 'Dashboard', goals: 'Goals', transactions: 'Transactions', planner: 'Planner', insights: 'Insights' }[name];
 }
 function enterDemo() { document.body.classList.add('in-app'); window.scrollTo({ top: 0 }); switchTab('dashboard'); }
 function exitDemo() { document.body.classList.remove('in-app'); window.scrollTo({ top: 0 }); }
@@ -553,7 +804,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('exitDemoBtn').addEventListener('click', exitDemo);
   $('brandHome').addEventListener('click', e => { e.preventDefault(); exitDemo(); });
   $('resetDemoBtn').addEventListener('click', () => {
-    state = { txs: SEED_TX.map(t => ({ ...t })), goals: seedGoals(), readInsights: {}, currency, seq: 10000 };
+    state = { txs: SEED_TX.map(t => ({ ...t })), goals: seedGoals(), budgets: seedBudgets(), readInsights: {}, currency, seq: 10000 };
     saveState(); txPage = 0; renderAll(); switchTab('dashboard');
   });
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));

@@ -199,6 +199,34 @@
   .icon-btn:hover{color:var(--green);border-color:var(--ink25)}
   .pager{display:flex;gap:10px;align-items:center;margin-top:16px;font-family:var(--fm);font-size:12px;color:var(--ink45)}
 
+  /* planner */
+  .budget-row{padding:16px 0;border-bottom:1px solid var(--line2)}
+  .budget-row:last-child{border-bottom:0}
+  .budget-top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+  .budget-top b{font-family:var(--fd);font-weight:600;font-size:18px;color:var(--green)}
+  .budget-bar{height:10px;border-radius:99px;background:var(--line2);overflow:hidden;margin-top:9px}
+  .budget-bar i{display:block;height:100%;border-radius:99px;transition:width .6s var(--ease)}
+  .budget-meta{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--ink70);margin-top:7px;flex-wrap:wrap}
+  .budget-edit{display:flex;gap:8px;align-items:center}
+  .budget-edit input{width:120px;padding:8px 10px;min-height:38px}
+  .pill{font-family:var(--fm);font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;padding:4px 9px;border-radius:99px}
+  .pill.ok{background:rgba(18,183,106,.13);color:var(--emD)}
+  .pill.warn{background:rgba(217,142,4,.14);color:var(--amb)}
+  .pill.over{background:rgba(214,69,69,.13);color:var(--red)}
+  .rec-row{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line2)}
+  .rec-row:last-child{border-bottom:0}
+  .rec-row b{font-size:15px}
+  .rec-row .sub2{font-size:12.5px;color:var(--ink45);margin-top:2px}
+  .slider-row{margin:18px 0}
+  .slider-row label{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:8px}
+  .slider-row label output{font-family:var(--fm);font-weight:700;color:var(--green)}
+  input[type=range]{width:100%;accent-color:var(--emD);height:36px;cursor:pointer}
+  .health-wrap{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+  .health-score{font-family:var(--fb);font-weight:800;font-size:52px;color:var(--green);line-height:1}
+  .health-parts{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;font-size:13px;color:var(--ink70);flex:1;min-width:240px}
+  .health-parts b{color:var(--ink)}
+  .up-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line2);font-size:14px}
+  .up-row:last-child{border-bottom:0}
   /* insights */
   .insight{display:flex;gap:14px;padding:18px;border:1px solid var(--line);border-radius:16px;margin-top:12px;background:var(--paper);box-shadow:var(--shadow)}
   .insight.read{opacity:.55}
@@ -362,11 +390,13 @@
       <button class="tab active" data-tab="dashboard" role="tab">Dashboard</button>
       <button class="tab" data-tab="goals" role="tab">Goals</button>
       <button class="tab" data-tab="transactions" role="tab">Transactions</button>
+      <button class="tab" data-tab="planner" role="tab">Planner</button>
       <button class="tab" data-tab="insights" role="tab">Insights<span class="badge" id="insightBadge" style="display:none">0</span></button>
     </div>
     <section id="tab-dashboard"></section>
     <section id="tab-goals" style="display:none"></section>
     <section id="tab-transactions" style="display:none"></section>
+    <section id="tab-planner" style="display:none"></section>
     <section id="tab-insights" style="display:none"></section>
   </div>
 </main>
