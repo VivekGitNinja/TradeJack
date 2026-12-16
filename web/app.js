@@ -232,7 +232,7 @@ function evaluateInsights(a) {
 }
 
 /* ---------------- charts (SVG) ---------------- */
-const CAT_COLORS = ['#0B3D2E', '#12B76A', '#C9A227', '#5EC8E6', '#D64545', '#8A6D3B', '#6B7A70', '#0E5A42'];
+const CAT_COLORS = ['#0B3D2E', '#12B76A', '#C9A227', '#7FB069', '#D64545', '#A8861B', '#6B7A70', '#0E5A42'];
 function monthlyChart(a, pred) {
   const months = a.monthlyTrend.slice(-12);
   if (!months.length) return '<p style="color:var(--ink45)">No transactions yet.</p>';
@@ -248,7 +248,7 @@ function monthlyChart(a, pred) {
     const cx = padL + slot * i + slot / 2;
     bars += `<rect x="${cx - bw - 2}" y="${y(m.income)}" width="${bw}" height="${padT + plotH - y(m.income)}" rx="3" fill="#12B76A"><title>${m.month} income ${money(m.income)}</title></rect>`;
     bars += `<rect x="${cx + 2}" y="${y(m.expense)}" width="${bw}" height="${padT + plotH - y(m.expense)}" rx="3" fill="#D64545" opacity=".82"><title>${m.month} expense ${money(m.expense)}</title></rect>`;
-    netPts.push(`${cx},${y(Math.max(0, m.net))}`);
+    if (m.month < monthKey(new Date())) netPts.push(`${cx},${y(Math.max(0, m.net))}`);
     labels += `<text x="${cx}" y="${H - 12}" text-anchor="middle" font-size="10" fill="#6B7A70" font-family="IBM Plex Mono">${m.month.slice(2)}</text>`;
   });
   let fc = '';
@@ -310,6 +310,10 @@ function renderDashboard() {
           <div><div class="fc-big" style="color:${pred.savings_forecast.next_month_net >= 0 ? '#5BE8AC' : '#FF9A8F'}">${money(pred.savings_forecast.next_month_net)}</div><div class="fc-lbl">Next-month net savings</div></div>
         </div>
         <p class="fc-note">Engine: ${pred.expense_forecast.method.replace('_', ' ')} over ${pred.historyMonths} complete months (browser demo; production Python service runs ARIMA). Income volatility (6m): ${a.incomeVolatilityLast6Months}.</p>
+        <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,.14);padding-top:14px">
+          <div class="fc-lbl" style="margin:0 0 10px">Goal on-time probabilities</div>
+          ${pred.goal_forecasts.map(g => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;font-size:13.5px"><span>${esc(g.title)}</span><span style="display:flex;align-items:center;gap:9px"><span style="display:inline-block;width:90px;height:6px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden"><i style="display:block;height:100%;width:${Math.round(g.probability_on_time * 100)}%;background:${g.probability_on_time >= 0.65 ? '#5BE8AC' : g.probability_on_time >= 0.4 ? '#E8C15A' : '#FF9A8F'}"></i></span><b class="num">${Math.round(g.probability_on_time * 100)}%</b></span></div>`).join('')}
+        </div>
         <div style="margin-top:6px">${pred.ml_recommendations.map(r => `<div class="risk ${r.priority}" style="background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16)"><div><b style="color:#fff">${esc(r.title)}</b><p style="color:rgba(234,244,238,.8)">${esc(r.message)}</p></div>${sevBadge(r.priority)}</div>`).join('')}</div>`}
       </div>
       <div class="panel"><h3>Risk flags</h3>
@@ -333,7 +337,7 @@ function renderGoals() {
       <div class="ring-wrap">${ring(pct, prob != null && prob < 40 ? '#D64545' : '#12B76A')}
         <div class="goal-meta"><b class="num">${money(g.currentAmount)}</b> of <b class="num">${money(g.targetAmount)}</b><br>
         Remaining <b class="num">${money(Math.max(0, g.targetAmount - g.currentAmount))}</b><br>
-        ${f ? `Needs <b class="num">${money(f.required_monthly_save)}/mo</b> · predicted save <b class="num">${money(f.predicted_monthly_save)}/mo</b>${f.predicted_months_to_complete != null ? `<br>At current pace: <b>${f.predicted_months_to_complete} months</b>` : ''}` : ''}</div>
+        ${f ? `Needs <b class="num">${money(f.required_monthly_save)}/mo</b><br>Predicted save <b class="num">${money(f.predicted_monthly_save)}/mo</b>${f.predicted_months_to_complete != null ? `<br>At current pace: <b>${f.predicted_months_to_complete} months</b>` : ''}` : ''}</div>
       </div>
       <div class="goal-actions">
         <button class="btn btn-green btn-sm" data-contrib="${g.id}">+ Contribute</button>
@@ -429,8 +433,8 @@ function renderTransactions() {
     </div>`;
   $('txSearch').addEventListener('input', () => { txPage = 0; renderTransactions(); const el = $('txSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   $('txType').addEventListener('change', () => { txPage = 0; renderTransactions(); });
-  $('txPrev')?.addEventListener('click', () => { txPage--; renderTransactions(); });
-  $('txNext')?.addEventListener('click', () => { txPage++; renderTransactions(); });
+  $('txPrev')?.addEventListener('click', () => { txPage--; renderTransactions(); $('tab-transactions').scrollIntoView({ behavior: 'smooth' }); });
+  $('txNext')?.addEventListener('click', () => { txPage++; renderTransactions(); $('tab-transactions').scrollIntoView({ behavior: 'smooth' }); });
   $('csvFile').addEventListener('change', e => {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(text => {
@@ -528,8 +532,11 @@ function renderLandingStats() {
     <div class="hstat"><div class="n"><em>${pred.empty ? '—' : moneyShort(pred.expense_forecast.next_month)}</em></div><div class="l">Next-month forecast</div></div>
     <div class="hstat"><div class="n"><em>${state.goals.length}</em></div><div class="l">Goals tracked</div></div>`;
   const nets = completeMonths(a.monthlyTrend).slice(-12).map(m => m.net);
-  $('floatCard').innerHTML = `<div class="t">Net savings · last 12 months</div><div class="big">${money(a.totals.last90Days.net)}</div><div class="d">last 90 days · savings rate ${ratio90 != null ? Math.round(ratio90 * 100) + '%' : '—'}</div>${sparkline(nets)}`;
+  $('floatCard').innerHTML = `<div class="t">Net savings · last 90 days</div><div class="big">${money(a.totals.last90Days.net)}</div><div class="d">savings rate ${ratio90 != null ? Math.round(ratio90 * 100) + '%' : '—'} · chart: monthly net, 12m</div>${sparkline(nets)}`;
   $('bentoForecast').textContent = pred.empty ? '—' : money(pred.expense_forecast.next_month);
+  $('bentoSpark').innerHTML = sparkline(completeMonths(a.monthlyTrend).slice(-14).map(m => m.expense), 320, 52);
+  $('bentoMonths').textContent = pred.empty ? '—' : pred.historyMonths;
+  $('bentoNet').textContent = moneyShort(a.avgMonthlyNet);
   const items = a.categoryExpensesLast90Days.map(c => `${c.category.toUpperCase()} <b>${c.percentOfExpense}%</b>`);
   const months = completeMonths(a.monthlyTrend).slice(-3).map(m => `${m.month} NET <b class="${m.net >= 0 ? '' : 'dn'}">${moneyShort(m.net)}</b>`);
   const all = [...items, ...months, `SAVINGS RATE <b>${ratio90 != null ? Math.round(ratio90 * 100) + '%' : '—'}</b>`, `FORECAST <b>${pred.empty ? '—' : moneyShort(pred.expense_forecast.next_month)}</b>`];
