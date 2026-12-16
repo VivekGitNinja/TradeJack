@@ -7,6 +7,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MS_DAY = 86400000;
+function localISO(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 
 /* ---------------- currency ---------------- */
 const CURRENCIES = {
@@ -82,7 +83,7 @@ function foldWeekly(txs, weeksBack = 12) {
   const buckets = [];
   for (let i = weeksBack - 1; i >= 0; i--) {
     const s = new Date(thisMon); s.setDate(s.getDate() - i * 7);
-    buckets.push({ weekStart: s.toISOString().slice(0, 10), t: s.getTime(), income: 0, expense: 0, net: 0 });
+    buckets.push({ weekStart: localISO(s), t: s.getTime(), income: 0, expense: 0, net: 0 });
   }
   for (const t of txs) {
     const m = mondayOf(new Date(t.date + 'T00:00:00')).getTime();
@@ -296,7 +297,7 @@ function recurringGroups() {
     let next = new Date(sorted[sorted.length - 1].date + 'T00:00:00');
     while (next < today) next.setDate(next.getDate() + cadence);
     const cleanName = sorted[0].description.replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/gi, '').replace(/\s+/g, ' ').trim();
-    return { name: cleanName ? cleanName[0].toUpperCase() + cleanName.slice(1) : sorted[0].category, category: sorted[0].category, type: sorted[0].type, count: sorted.length, avg, cadence, nextDue: next.toISOString().slice(0, 10), monthlyEq: r2(avg * 30 / cadence) };
+    return { name: cleanName ? cleanName[0].toUpperCase() + cleanName.slice(1) : sorted[0].category, category: sorted[0].category, type: sorted[0].type, count: sorted.length, avg, cadence, nextDue: localISO(next), monthlyEq: r2(avg * 30 / cadence) };
   }).sort((a, b) => b.monthlyEq - a.monthlyEq);
 }
 function upcoming30(groups) {
@@ -306,7 +307,7 @@ function upcoming30(groups) {
   for (const g of groups) {
     let d = new Date(g.nextDue + 'T00:00:00');
     while (d <= horizon) {
-      items.push({ date: d.toISOString().slice(0, 10), name: g.name, category: g.category, amount: g.avg, type: g.type });
+      items.push({ date: localISO(d), name: g.name, category: g.category, amount: g.avg, type: g.type });
       d = new Date(d); d.setDate(d.getDate() + g.cadence);
     }
   }
@@ -413,15 +414,15 @@ function sparkline(values, w = 240, h = 44) {
 
 function netWorthChart(series) {
   if (series.length < 2) return '<p style="color:var(--ink45)">Not enough history.</p>';
-  const W = 760, H = 220, padL = 8, padB = 30, padT = 14;
-  const plotW = W - padL * 2, plotH = H - padB - padT;
+  const W = 760, H = 220, padL = 30, padR = 30, padB = 30, padT = 14;
+  const plotW = W - padL - padR, plotH = H - padB - padT;
   const vals = series.map(s => s.value);
   const maxV = Math.max(...vals) * 1.08, minV = Math.min(0, Math.min(...vals));
   const x = i => padL + plotW * (i / (series.length - 1));
   const y = v => padT + plotH - ((v - minV) / (maxV - minV || 1)) * plotH;
   const line = series.map((s, i) => `${x(i)},${y(s.value)}`).join(' ');
   const area = `${padL},${y(Math.max(minV, 0))} ${line} ${x(series.length - 1)},${y(Math.max(minV, 0))}`;
-  const labels = series.map((s, i) => i % 6 === 0 || i === series.length - 1 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="#6B7A70" font-family="IBM Plex Mono">${s.month.slice(2)}</text>` : '').join('');
+  const labels = series.map((s, i) => { if (!(i % 6 === 0 || i === series.length - 1)) return ''; const anchor = i === 0 ? 'start' : i === series.length - 1 ? 'end' : 'middle'; return `<text x="${x(i)}" y="${H - 8}" text-anchor="${anchor}" font-size="9.5" fill="#6B7A70" font-family="IBM Plex Mono">${s.month.slice(2)}</text>`; }).join('');
   const last = series[series.length - 1];
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Net worth timeline"><polygon points="${area}" fill="rgba(201,162,39,.16)"/><polyline points="${line}" fill="none" stroke="#A8861B" stroke-width="2.6" stroke-linejoin="round"/><circle cx="${x(series.length - 1)}" cy="${y(last.value)}" r="4.5" fill="#0B3D2E"><title>${last.month}: ${money(last.value)}</title></circle>${labels}</svg>`;
 }
@@ -457,6 +458,7 @@ function renderDashboard() {
             <span>Overall <b>${healthScore(a, pred).label}</b></span>
           </div>
         </div>
+        <p style="font-size:13.5px;color:var(--ink70);margin-top:14px;line-height:1.6">${(() => { const h = healthScore(a, pred); const weakest = Object.entries(h.parts).sort((x, y) => x[1] - y[1])[0]; const tips = { savings: 'Biggest lever: savings rate. Push it toward 30% by trimming the dominant category.', trend: 'Biggest lever: expense trend. Freeze one subscription to bend the curve.', volatility: 'Biggest lever: income stability. A 3-month buffer smooths the swings.', goals: 'Biggest lever: goal outlook. A small monthly top-up moves probabilities fast.', budget: 'Biggest lever: budget adherence. Rebalance one category budget in Planner.' }; return tips[weakest[0]]; })()}</p>
       </div>
       <div class="panel"><h3>Net worth timeline · cumulative savings</h3><div class="chart-box">${netWorthChart(netWorthSeries(a))}</div>
         <div class="chart-legend"><span>Running total of monthly net across ${a.monthlyTrend.length} months</span></div></div>
@@ -678,8 +680,8 @@ function renderPlanner() {
     const status = budget <= 0 ? ['warn', 'No budget'] : pct > 100 ? ['over', 'Over budget'] : pct >= 80 ? ['warn', 'Near limit'] : ['ok', 'On track'];
     const barColor = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A';
     return `<div class="budget-row"><div class="budget-top"><b>${esc(c)}</b><span style="display:flex;gap:10px;align-items:center"><span class="pill ${status[0]}">${status[1]}</span><span class="budget-edit"><input class="input" type="number" min="0" step="any" value="${budget || ''}" placeholder="Budget $" data-budget="${esc(c)}" aria-label="Monthly budget for ${esc(c)}"></span></span></div>
-      <div class="budget-bar"><i style="width:${Math.min(100, pct)}%;background:${barColor}"></i></div>
-      <div class="budget-meta"><span><b class="num">${money(used)}</b> spent of <b class="num">${budget ? money(budget) : '—'}</b></span><span>${budget ? Math.round(pct) + '% used · ' + money(Math.max(0, budget - used)) + ' left' : 'set a budget to track'}</span></div></div>`;
+      <div class="budget-bar"><i data-budget-bar="${esc(c)}" style="width:${Math.min(100, pct)}%;background:${barColor}"></i></div>
+      <div class="budget-meta"><span><b class="num">${money(used)}</b> spent of <b class="num">${budget ? money(budget) : '—'}</b></span><span data-budget-meta="${esc(c)}">${budget ? Math.round(pct) + '% used · ' + (pct > 100 ? money(used - budget) + ' over' : money(budget - used) + ' left') : 'set a budget to track'}</span></div></div>`;
   }).join('');
   const groups = recurringGroups();
   const up = upcoming30(groups);
@@ -691,10 +693,10 @@ function renderPlanner() {
     <div class="grid-2b" style="margin-top:0">
       <div class="panel"><h3>Monthly budgets · ${curLabel} so far</h3>
         <div style="margin-top:8px">${budgetRows}</div>
-        <p style="font-size:12.5px;color:var(--ink45);margin-top:12px">Edit any budget amount — changes save instantly and feed the health score.</p>
+        <p style="font-size:12.5px;color:var(--ink70);margin-top:12px">Type a new budget to preview the bar live; press Enter or click away to save. Budgets feed the health score.</p>
       </div>
       <div class="panel"><h3>Recurring & subscriptions</h3>
-        <p style="font-size:14px;color:var(--ink70);margin-top:12px">Recurring expenses total <b class="num">${money(recTotal)}/month</b> across ${groups.filter(g => g.type === 'expense').length} commitments.</p>
+        <p style="font-size:14px;color:var(--ink70);margin-top:12px">Recurring expenses total <b class="num">${money(recTotal)}/month</b> across ${groups.filter(g => g.type === 'expense').length} expense commitments${groups.some(g => g.type === 'income') ? ', plus recurring income tracked below' : ''}.</p>
         <div style="margin-top:6px">${groups.map(g => `<div class="rec-row"><div><b>${esc(g.name)}</b><div class="sub2">${esc(g.category)} · every ~${g.cadence} days · next ${g.nextDue} · ${g.count}× seen</div></div><div style="text-align:right"><div class="num ${g.type === 'income' ? 'pos' : ''}" style="font-weight:700">${g.type === 'income' ? '+' : '−'}${money(g.avg)}</div><div class="sub2">${money(g.monthlyEq)}/mo</div></div></div>`).join('') || '<p style="color:var(--ink45)">No recurring transactions yet. Mark transactions as Recurring to track them here.</p>'}</div>
       </div>
     </div>
@@ -718,6 +720,8 @@ function renderPlanner() {
           ${ann.worst ? `Weakest month: <b>${ann.worst.month}</b> (net ${money(ann.worst.net)})<br>` : ''}
           ${ann.topCat ? `Biggest category: <b>${esc(ann.topCat.category)}</b> (${money(ann.topCat.amount)})` : ''}
         </div>
+        <div style="margin-top:16px"><div class="fc-lbl" style="color:var(--ink70);margin:0 0 8px">Monthly net · ${ann.year}</div>
+        <div style="display:flex;gap:5px;align-items:flex-end;height:64px">${a.monthlyTrend.filter(m => m.month.startsWith(ann.year)).map(m => { const mx = Math.max(...a.monthlyTrend.filter(x => x.month.startsWith(ann.year)).map(x => Math.abs(x.net)), 1); return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:5px"><div title="${m.month}: ${money(m.net)}" style="width:100%;height:${Math.max(6, Math.abs(m.net) / mx * 46)}px;border-radius:4px 4px 0 0;background:${m.net >= 0 ? '#12B76A' : '#D64545'}"></div><span style="font-family:var(--fm);font-size:8.5px;color:var(--ink45)">${m.month.slice(5)}</span></div>`; }).join('')}</div></div>
       </div>
     </div>
     <div class="panel" style="margin-top:16px"><h3>What-if simulator</h3>
@@ -730,11 +734,19 @@ function renderPlanner() {
         <div id="wiResult"></div>
       </div>
     </div>`;
-  document.querySelectorAll('[data-budget]').forEach(inp => inp.addEventListener('change', () => {
-    const v = parseFloat(inp.value);
-    if (v > 0) state.budgets[inp.dataset.budget] = v; else delete state.budgets[inp.dataset.budget];
-    saveState(); renderPlanner(); renderDashboard();
-  }));
+  document.querySelectorAll('[data-budget]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const v = parseFloat(inp.value); const used = spend[inp.dataset.budget] || 0;
+      const bar = document.querySelector(`[data-budget-bar="${inp.dataset.budget}"]`);
+      const meta = document.querySelector(`[data-budget-meta="${inp.dataset.budget}"]`);
+      if (bar && v > 0) { const pct = used / v * 100; bar.style.width = Math.min(100, pct) + '%'; bar.style.background = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A'; if (meta) meta.textContent = Math.round(pct) + '% used · ' + (pct > 100 ? money(used - v) + ' over' : money(v - used) + ' left'); }
+    });
+    inp.addEventListener('change', () => {
+      const v = parseFloat(inp.value);
+      if (v > 0) state.budgets[inp.dataset.budget] = v; else delete state.budgets[inp.dataset.budget];
+      saveState(); renderPlanner(); renderDashboard();
+    });
+  });
   const runWi = () => {
     const cuts = {};
     document.querySelectorAll('[data-wi-cut]').forEach(sl => { cuts[sl.dataset.wiCut] = parseFloat(sl.value); $('wi-out-' + sl.dataset.wiCut).textContent = sl.value + '%'; });
@@ -746,7 +758,11 @@ function renderPlanner() {
         <div><div class="num" style="font-size:28px;font-weight:800;color:${r.nextNet >= 0 ? 'var(--emD)' : 'var(--red)'}">${r.nextNet != null ? money(r.nextNet) : '—'}</div><div class="fc-lbl" style="color:var(--ink45)">Forecast net</div></div>
       </div>
       <div style="margin-top:14px">${r.goals.map(g => { const base = baseProbs[g.title]; const d = base != null ? g.prob - base : 0; return `<div class="up-row"><span><b>${esc(g.title)}</b></span><span><b class="num">${g.prob}%</b> on-time ${d ? `<span class="${d > 0 ? 'pos' : 'neg'}">(${d > 0 ? '+' : ''}${d})</span>` : ''}</span></div>`; }).join('')}</div>
-      <p style="font-size:12.5px;color:var(--ink45);margin-top:10px">Deltas vs your current trajectory. Simulation only — nothing is saved.</p>`;
+      <div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:12px">
+        <div class="up-row"><span>Baseline forecast</span><span class="num">${money(pred.expense_forecast.next_month)} exp · ${money(pred.savings_forecast.next_month_net)} net</span></div>
+        <div class="up-row"><span>Simulated change</span><span class="num ${(r.nextNet - pred.savings_forecast.next_month_net) >= 0 ? 'pos' : 'neg'}">${(r.nextNet - pred.savings_forecast.next_month_net) >= 0 ? '+' : ''}${money(r.nextNet - pred.savings_forecast.next_month_net)}/mo net</span></div>
+      </div>
+      <p style="font-size:12.5px;color:var(--ink70);margin-top:10px">Deltas vs your current trajectory. Simulation only — nothing is saved.</p>`;
   };
   document.querySelectorAll('[data-wi-cut]').forEach(sl => sl.addEventListener('input', runWi));
   $('wiIncome').addEventListener('input', runWi);
