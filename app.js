@@ -679,7 +679,7 @@ function renderPlanner() {
     const pct = budget > 0 ? used / budget * 100 : 0;
     const status = budget <= 0 ? ['warn', 'No budget'] : pct > 100 ? ['over', 'Over budget'] : pct >= 80 ? ['warn', 'Near limit'] : ['ok', 'On track'];
     const barColor = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A';
-    return `<div class="budget-row"><div class="budget-top"><b>${esc(c)}</b><span style="display:flex;gap:10px;align-items:center"><span class="pill ${status[0]}">${status[1]}</span><span class="budget-edit"><input class="input" type="number" min="0" step="any" value="${budget || ''}" placeholder="Budget $" data-budget="${esc(c)}" aria-label="Monthly budget for ${esc(c)}"></span></span></div>
+    return `<div class="budget-row"><div class="budget-top"><b>${esc(c)}</b><span style="display:flex;gap:10px;align-items:center"><span class="pill ${status[0]}" data-budget-pill="${esc(c)}">${status[1]}</span><span class="budget-edit"><input class="input" type="number" min="0" step="any" value="${budget || ''}" placeholder="Budget $" data-budget="${esc(c)}" aria-label="Monthly budget for ${esc(c)}"></span></span></div>
       <div class="budget-bar"><i data-budget-bar="${esc(c)}" style="width:${Math.min(100, pct)}%;background:${barColor}"></i></div>
       <div class="budget-meta"><span><b class="num">${money(used)}</b> spent of <b class="num">${budget ? money(budget) : '—'}</b></span><span data-budget-meta="${esc(c)}">${budget ? Math.round(pct) + '% used · ' + (pct > 100 ? money(used - budget) + ' over' : money(budget - used) + ' left') : 'set a budget to track'}</span></div></div>`;
   }).join('');
@@ -698,6 +698,7 @@ function renderPlanner() {
       <div class="panel"><h3>Recurring & subscriptions</h3>
         <p style="font-size:14px;color:var(--ink70);margin-top:12px">Recurring expenses total <b class="num">${money(recTotal)}/month</b> across ${groups.filter(g => g.type === 'expense').length} expense commitments${groups.some(g => g.type === 'income') ? ', plus recurring income tracked below' : ''}.</p>
         <div style="margin-top:6px">${groups.map(g => `<div class="rec-row"><div><b>${esc(g.name)}</b><div class="sub2">${esc(g.category)} · every ~${g.cadence} days · next ${g.nextDue} · ${g.count}× seen</div></div><div style="text-align:right"><div class="num ${g.type === 'income' ? 'pos' : ''}" style="font-weight:700">${g.type === 'income' ? '+' : '−'}${money(g.avg)}</div><div class="sub2">${money(g.monthlyEq)}/mo</div></div></div>`).join('') || '<p style="color:var(--ink45)">No recurring transactions yet. Mark transactions as Recurring to track them here.</p>'}</div>
+        ${groups.length ? (() => { const inc = groups.filter(g => g.type === 'income').reduce((s, g) => s + g.monthlyEq, 0); const exp = groups.filter(g => g.type === 'expense'); const cov = recTotal > 0 ? inc / recTotal : 0; const mx = Math.max(...exp.map(g => g.monthlyEq), 1); return `<div style="margin-top:16px;border-top:1px solid var(--line2);padding-top:14px"><div class="fc-lbl" style="color:var(--ink70);margin:0 0 10px">Monthly commitment load</div>${exp.map(g => `<div style="display:grid;grid-template-columns:110px 1fr 70px;gap:10px;align-items:center;margin:7px 0"><span style="font-size:13px">${esc(g.name)}</span><span style="height:8px;border-radius:99px;background:var(--line2);overflow:hidden"><i style="display:block;height:100%;width:${g.monthlyEq / mx * 100}%;background:#A8861B;border-radius:99px"></i></span><span class="num" style="font-size:12.5px;text-align:right">${money(g.monthlyEq)}</span></div>`).join('')}<p style="font-size:13.5px;color:var(--ink70);margin-top:12px;line-height:1.6">Recurring income covers your fixed commitments <b>${cov.toFixed(1)}×</b> over — ${cov >= 3 ? 'a comfortable cushion.' : cov >= 1.5 ? 'workable, but keep an eye on new subscriptions.' : 'tight; consider trimming a commitment.'}</p></div>`; })() : ''}
       </div>
     </div>
     <div class="grid-2b">
@@ -716,8 +717,8 @@ function renderPlanner() {
           <div><div class="num" style="font-size:26px;font-weight:800;color:var(--green)">${money(ann.totals.expense)}</div><div class="fc-lbl" style="color:var(--ink45)">Expenses</div></div>
         </div>
         <div style="margin-top:16px;font-size:14px;color:var(--ink70);line-height:1.9">
-          ${ann.best ? `Best month: <b>${ann.best.month}</b> (net ${money(ann.best.net)})<br>` : ''}
-          ${ann.worst ? `Weakest month: <b>${ann.worst.month}</b> (net ${money(ann.worst.net)})<br>` : ''}
+          ${ann.best ? `Best complete month: <b>${ann.best.month}</b> (net ${money(ann.best.net)})<br>` : ''}
+          ${ann.worst ? `Weakest complete month: <b>${ann.worst.month}</b> (net ${money(ann.worst.net)})<br>` : ''}
           ${ann.topCat ? `Biggest category: <b>${esc(ann.topCat.category)}</b> (${money(ann.topCat.amount)})` : ''}
         </div>
         <div style="margin-top:16px"><div class="fc-lbl" style="color:var(--ink70);margin:0 0 8px">Monthly net · ${ann.year}</div>
@@ -739,7 +740,7 @@ function renderPlanner() {
       const v = parseFloat(inp.value); const used = spend[inp.dataset.budget] || 0;
       const bar = document.querySelector(`[data-budget-bar="${inp.dataset.budget}"]`);
       const meta = document.querySelector(`[data-budget-meta="${inp.dataset.budget}"]`);
-      if (bar && v > 0) { const pct = used / v * 100; bar.style.width = Math.min(100, pct) + '%'; bar.style.background = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A'; if (meta) meta.textContent = Math.round(pct) + '% used · ' + (pct > 100 ? money(used - v) + ' over' : money(v - used) + ' left'); }
+      if (bar && v > 0) { const pct = used / v * 100; bar.style.width = Math.min(100, pct) + '%'; bar.style.background = pct > 100 ? '#D64545' : pct >= 80 ? '#D98E04' : '#12B76A'; if (meta) meta.textContent = Math.round(pct) + '% used · ' + (pct > 100 ? money(used - v) + ' over' : money(v - used) + ' left'); const pill = document.querySelector(`[data-budget-pill="${inp.dataset.budget}"]`); if (pill) { const st = pct > 100 ? ['over', 'Over budget'] : pct >= 80 ? ['warn', 'Near limit'] : ['ok', 'On track']; pill.className = 'pill ' + st[0]; pill.textContent = st[1]; } }
     });
     inp.addEventListener('change', () => {
       const v = parseFloat(inp.value);
